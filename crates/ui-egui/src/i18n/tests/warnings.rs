@@ -840,6 +840,7 @@ fn untranslated_report_checks_import_and_export_warnings() {
             ),
         ),
         ("engine", "{n} text object doesn't fit its frame: the text past the end of the frame doesn't print (id {list})"),
+        ("engine", "{n} text object no longer fits its frame: text that the file shows at the end of the frame is hidden (id {list})"),
         ("engine", "{n} text objects don't fit their frames: the text past the end of each frame doesn't print (ids {list} and {more} more)"),
         (
             "engine",

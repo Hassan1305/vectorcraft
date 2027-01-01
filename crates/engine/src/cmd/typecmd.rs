@@ -607,20 +607,47 @@ pub(crate) fn export_edge_warning(ids: &[NodeId]) -> Option<String> {
     })
 }
 
-/// The warning that type in `nodes`, art of `d` as it was read from a file, hides text that the file
-/// shows ([`vectorcraft_text::thread::hiding_shown_text`]), measured in the fonts available now and
-/// `d`'s own composite fonts; `None` when none does. `with_ids`: it names the text objects, for art
-/// that keeps the ids it has in `d`. Art that is placed or pasted gets others.
-pub(crate) fn hidden_text_warning<'a>(d: &Document, nodes: impl IntoIterator<Item = &'a Node>, with_ids: bool) -> Option<String> {
+/// The warnings that type in `nodes`, art of `d` as it was read from a file, hides text that the file
+/// shows ([`vectorcraft_text::thread::hiding_shown_text`]), and that type in the EPS files it includes
+/// does, measured in the fonts available now and the composite fonts of each document. `with_ids`: the
+/// first names the text objects, for art that keeps the ids it has in `d`. Art that is placed or pasted
+/// gets others.
+pub(crate) fn hidden_text_warnings<'a>(d: &Document, nodes: impl IntoIterator<Item = &'a Node> + Clone, with_ids: bool) -> Vec<String> {
     let db = vectorcraft_text::FontDb::global();
     let _composites = db.lend_document_composite_fonts(&d.composite_fonts);
-    let ids = vectorcraft_text::thread::hiding_shown_text(db, d, nodes);
-    let note = vectorcraft_text::thread::hidden_text_note(ids.len())?;
-    Some(match (with_ids, ids.len(), id_list(&ids)) {
-        (false, ..) => note,
-        (true, 1, (list, _)) => format!("{note} (id {list})"),
-        (true, _, (list, 0)) => format!("{note} (ids {list})"),
-        (true, _, (list, more)) => format!("{note} (ids {list} and {more} more)"),
+    let ids = vectorcraft_text::thread::hiding_shown_text(db, d, nodes.clone());
+    let own = if with_ids { hidden_text_ids_warning(&ids) } else { hidden_text_warning(ids.len()) };
+    own.into_iter().chain(included_hidden_text_warning(vectorcraft_text::thread::hiding_included_text(db, d, nodes))).collect()
+}
+
+/// The warning that `n` text objects hide text that their file shows; `None` for none.
+fn hidden_text_warning(n: usize) -> Option<String> {
+    Some(match n {
+        0 => return None,
+        1 => format!("{n} text object no longer fits its frame: text that the file shows at the end of the frame is hidden"),
+        _ => format!("{n} text objects no longer fit their frames: text that the file shows at the end of each frame is hidden"),
+    })
+}
+
+/// [`hidden_text_warning`] for the text objects `ids`. It names the first 20 ids and counts the rest.
+fn hidden_text_ids_warning(ids: &[NodeId]) -> Option<String> {
+    let (n, (list, more)) = (ids.len(), id_list(ids));
+    Some(match (n, more) {
+        (0, _) => return None,
+        (1, _) => format!("{n} text object no longer fits its frame: text that the file shows at the end of the frame is hidden (id {list})"),
+        (_, 0) => format!("{n} text objects no longer fit their frames: text that the file shows at the end of each frame is hidden (ids {list})"),
+        _ => format!(
+            "{n} text objects no longer fit their frames: text that the file shows at the end of each frame is hidden (ids {list} and {more} more)"
+        ),
+    })
+}
+
+/// [`hidden_text_warning`] for `n` text objects in the EPS files that a document includes.
+fn included_hidden_text_warning(n: usize) -> Option<String> {
+    Some(match n {
+        0 => return None,
+        1 => format!("{n} text object in a placed EPS file no longer fits its frame: text that the file shows at the end of the frame is hidden"),
+        _ => format!("{n} text objects in placed EPS files no longer fit their frames: text that the files show at the end of each frame is hidden"),
     })
 }
 

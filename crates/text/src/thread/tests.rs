@@ -1,6 +1,7 @@
 use super::*;
 use crate::edit::{slice_runs, style_at};
 use craft_geom::{Affine, PathData, Rect, shapes};
+use std::sync::Arc;
 use vectorcraft_doc::{Justify, TextKind};
 
 fn frame(x: f64) -> TextObject {
@@ -68,7 +69,40 @@ fn type_that_hides_text_its_file_shows_is_found() {
     ] {
         assert_eq!(hides(text, shown), hidden, "{text:?} {shown:?}");
     }
-    assert_eq!(hidden_text_note(0), None);
+}
+
+/// Type that hides text in an included EPS file counts where a placed document shows the file: once for a file
+/// placed twice, also in a file inside another, and not where the placed document is hidden.
+#[test]
+fn type_hidden_in_an_included_file_counts_where_the_file_shows() {
+    let placed = |id: u64, key: &str| {
+        let link = vectorcraft_doc::LinkInfo::new("art.eps");
+        let (key, page_box) = (key.to_string(), vectorcraft_doc::PageBox::Crop);
+        let (width, height, xf) = (40.0, 40.0, craft_geom::Affine::IDENTITY);
+        let p = vectorcraft_doc::PlacedDocument { link, key, bounding: false, page_box, width, height, xf, placement: Default::default() };
+        Node::new(NodeId(id), NodeKind::PlacedDocument(Box::new(p)))
+    };
+    let document = |nodes: Vec<Node>, files: Vec<(&str, Document)>| {
+        let mut d = Document::new(100.0, 100.0);
+        d.layers = nodes.into_iter().map(Arc::new).collect();
+        d.included_text = files.into_iter().map(|(key, file)| (key.to_string(), Arc::new(file))).collect();
+        d
+    };
+    let count = |d: &Document| hiding_included_text(FontDb::global(), d, d.layers.iter().map(|l| &**l));
+    let mut inner = Document::new(100.0, 100.0);
+    // Room for one line of 12 points.
+    let mut text = frame(0.0);
+    text.kind = TextKind::Area { frame: shapes::rectangle(Rect::new(0.0, 0.0, 120.0, 18.0)) };
+    text.runs = vec![TextRun { text: "First\nSecond".into(), style: CharStyle::default(), inline: None }];
+    inner.layers = vec![Arc::new(Node::new(NodeId(7), NodeKind::Text(Box::new(text))))];
+    inner.text_shown.insert(NodeId(7), ShownText::Lines(2));
+    assert_eq!(count(&document(vec![placed(1, "a"), placed(2, "a")], vec![("a", inner.clone())])), 1);
+    assert_eq!(count(&document(vec![placed(1, "b")], vec![("a", inner.clone())])), 0);
+    let mut hidden = placed(1, "a");
+    hidden.visible = false;
+    assert_eq!(count(&document(vec![hidden], vec![("a", inner.clone())])), 0);
+    let outer = document(vec![placed(1, "a")], vec![("a", inner)]);
+    assert_eq!(count(&document(vec![placed(1, "o")], vec![("o", outer)])), 1);
 }
 
 /// A frame that keeps the lines its file laid its text out in takes the share of a story that it

@@ -675,6 +675,11 @@ pub struct Document {
     /// once a file is open. Never saved.
     #[serde(skip)]
     pub text_shown: BTreeMap<NodeId, ShownText>,
+    /// The included EPS files of this document whose type hid text that they show, in the fonts they
+    /// were read in, by the key of their placed documents ([`PlacedDocument::key`]), with their own
+    /// [`Self::text_shown`]. Emptied with it. Never saved.
+    #[serde(skip)]
+    pub included_text: BTreeMap<String, Arc<Document>>,
     /// Some object is a dimension (the Dimension tool): edits refresh dimensions only while this
     /// is set, so documents without any pay nothing for them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

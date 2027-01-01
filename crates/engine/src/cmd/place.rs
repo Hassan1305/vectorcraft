@@ -1121,7 +1121,7 @@ fn place_vector(p: &Value, cmd: &str, name: String, read: VectorRead, page: usiz
         warnings.push(FLOWS_BETWEEN_LAYERS.to_owned());
     }
     // The placed objects get new ids.
-    warnings.extend(super::typecmd::hidden_text_warning(&doc, &nodes, false));
+    warnings.extend(super::typecmd::hidden_text_warnings(&doc, &nodes, false));
     Ok(Loaded { name, format, art: Art::Vector { src: Box::new(doc), nodes, clip }, natural, warnings, link: None, board })
 }
 
@@ -1528,7 +1528,7 @@ fn pdf_art(
     }
     let (nodes, flows_between_layers) = join_layers(&doc, pages, nodes);
     // The ids are those in the file, not in the document that it is placed in.
-    warnings.extend(super::typecmd::hidden_text_warning(&doc, &nodes, false));
+    warnings.extend(super::typecmd::hidden_text_warnings(&doc, &nodes, false));
     let clip = (!bounding).then_some(board);
     let frame = clip.or(bounds);
     let frame = frame.filter(|r| r.width() > 0.0 || r.height() > 0.0).ok_or_else(|| bad(cmd, format!("`{name}` has no art to place")))?;

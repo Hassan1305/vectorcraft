@@ -3073,6 +3073,47 @@ fn type_that_fits_in_a_font_beside_the_ai_file_opens_without_a_warning() {
     }
 }
 
+/// Type in an EPS file that a `.ai` file includes no longer fits its frame: opening the `.ai` file says so
+/// where a visible layer has the placed file, and not when a font beside the document makes the type fit
+/// (#6332).
+#[test]
+fn hidden_type_in_an_included_eps_is_warned_of_in_the_final_fonts_where_it_shows() {
+    if !crate::tests::in_own_process("cmd::fileio::tests_aiimport::hidden_type_in_an_included_eps_is_warned_of_in_the_final_fonts_where_it_shows") {
+        return;
+    }
+    let page = "0 setgray /Helvetica findfont 14 scalefont setfont 50 50 moveto (Hi) show\n";
+    let eps = String::from_utf8(ai::eps(narrow_frames_document(1).as_bytes(), page)).unwrap().replace("0 0 200 100", "0 0 100 100");
+    let place = format!(
+        "%AI5_BeginPlace\n%%FileType: 0\n[1 0 0 -1 0 100] 0 0 100 100 4 4 0\n(/files/narrow.eps)`\n\
+         %%BeginDocument: /files/narrow.eps\n{eps}\n%%EndDocument\n~\n%AI5_EndPlace\n"
+    );
+    let layer = ai::layer("Art", &place);
+    let hidden_layer = layer.replacen("\n1 1 1 1", "\n0 1 1 1", 1);
+    assert_ne!(layer, hidden_layer);
+    let dir = vectorcraft_testkit::TempDir::new("ai-hidden-text-included-eps");
+    std::fs::create_dir(dir.join("Fonts")).unwrap();
+    std::fs::write(dir.join("Fonts").join("Narrow.ttf"), narrow_font(&['H', 'i'])).unwrap();
+    let path = dir.join("outer.ai");
+    crate::tests::stop_font_search_clock();
+    const NOTE: &str = "1 text object in a placed EPS file no longer fits its frame: text that the file shows at the end of the frame is hidden";
+    for (layer, fonts, warned) in [(&layer, false, true), (&hidden_layer, false, false), (&layer, true, false)] {
+        let data = format!(
+            "%!PS-Adobe-3.0 \n%%BoundingBox: 0 0 100 100\n%%HiResBoundingBox: 0 0 100 100\n%AI3_Cropmarks: 0 0 100 100\n\
+             %AI3_TemplateBox: 50 50 50 50\n%AI5_NumLayers: 1\n{layer}%%Trailer\n"
+        );
+        std::fs::write(&path, ai::ai(&compressed(data.as_bytes()), "")).unwrap();
+        let mut s = Session::new();
+        s.execute("prefs.set", &json!({"key": "loadDocumentFonts", "value": fonts})).unwrap();
+        let r = s.execute("document.open", &json!({"path": path})).unwrap();
+        let doc = &s.doc().unwrap().doc;
+        let mut placed = 0;
+        doc.walk(|n| placed += usize::from(matches!(n.kind, NodeKind::PlacedDocument(_))));
+        assert_eq!(placed, 1, "{r}");
+        assert_eq!(hidden_notes(&r), if warned { vec![NOTE] } else { vec![] }, "fonts beside the file {fonts}: {r}");
+        assert!(doc.included_text.is_empty(), "what the included file showed isn't kept");
+    }
+}
+
 /// Type asked for as outlines on a page that draws nothing: the editing data's type, outlined (the
 /// page has none to give).
 #[test]

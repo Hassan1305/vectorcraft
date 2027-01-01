@@ -4,6 +4,8 @@
 
 Type is checked in the fonts the document opens with: when a font beside the file (Preferences > Type > Load fonts from the document's Fonts folder) makes it fit, there is no warning.
 
+Type in an EPS file that the document includes is checked in the same way, when the placed file is visible. It has a warning of its own, which counts the text objects without ids, as they aren't objects of the document.
+
 Only text that the file's own layout sets in the frame counts: text that was already overset in the file opens without the warning, and so do type on a hidden layer and blank lines that no longer fit. A frame that the import makes taller so that its lines show keeps its own warning.
 
 Not covered: threaded type (the import reads the file's layout for the first frame of a story only), type on a path, and the type of symbols, opacity masks and patterns. Area type in files from before version 11, which is written with the `To` and `Tx` operators, gets no warning either: only type from the text document is checked. In a file whose layout doesn't count the characters of its lines, the warning comes only when fewer lines show than in the file, so a single line that wraps here and hides its end gives none.

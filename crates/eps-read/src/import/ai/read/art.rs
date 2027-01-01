@@ -247,7 +247,11 @@ impl PlacedPdfImages {
 }
 
 /// Open-check results by content and nesting depth: the remaining depth changes their warnings.
-type EpsChecks = Vec<((String, usize), Option<Vec<String>>)>;
+type EpsChecks = Vec<((String, usize), Option<IncludedEps>)>;
+
+/// What reading an included EPS file warns of, and the document read when its type hides text that the
+/// file shows ([`Document::included_text`]).
+type IncludedEps = (Vec<String>, Option<Arc<Document>>);
 
 /// The most open-check results kept during one outer check; no file bytes are retained.
 const MAX_EPS_CHECKS: usize = 64;
@@ -285,44 +289,57 @@ impl Drop for ReadingEps {
 }
 
 /// The warnings of reading `bytes` as an EPS file, the way a placed document's art is read from
-/// them (art left out after an operator that isn't read, for one); `None` when they don't read.
+/// them (art left out after an operator that isn't read, for one), and the document read when its
+/// type hides text, which is for the caller to warn of; `None` when they don't read.
 /// Past 8 included files read inside one another they count as readable without warnings; drawing
 /// reads a bounded number of them in turn. The check uses previews for placed documents, so
 /// drawing does not start another chain of checks inside this one. Repeated structural reads
 /// share completed checks at the same depth until the outer check ends.
-fn readable_eps(bytes: &[u8]) -> Option<Vec<String>> {
+fn readable_eps(bytes: &[u8]) -> Option<IncludedEps> {
     let key = (hash_bytes(bytes), READING_EPS.with(std::cell::Cell::get));
-    if let Some(warnings) = EPS_CHECKS.with_borrow(|c| c.iter().find(|(k, _)| *k == key).map(|(_, warnings)| warnings.clone())) {
-        return warnings;
+    if let Some(read) = EPS_CHECKS.with_borrow(|c| c.iter().find(|(k, _)| *k == key).map(|(_, read)| read.clone())) {
+        return read;
     }
-    let Some(_reading) = ReadingEps::enter() else { return Some(vec![]) };
+    let Some(_reading) = ReadingEps::enter() else { return Some((vec![], None)) };
     #[cfg(any(test, feature = "work-count"))]
     crate::INCLUDED_EPS_READS.with(|n| n.set(n.get() + 1));
-    let warnings = vectorcraft_doc::placed_document::with_previews(|| {
+    let read = vectorcraft_doc::placed_document::with_previews(|| {
         let read = crate::import::read_checked(bytes, true, false, crate::NameEncoding::default(), false).ok()?;
         let (db, d) = (vectorcraft_text::FontDb::global(), &read.document);
-        let hidden = vectorcraft_text::thread::hiding_shown_text(db, d, d.layers.iter().map(|l| &**l));
-        let note = vectorcraft_text::thread::hidden_text_note(hidden.len());
-        Some(read.warnings.into_iter().chain(note).collect())
+        let hides = !d.included_text.is_empty() || {
+            let _composites = db.lend_document_composite_fonts(&d.composite_fonts);
+            !vectorcraft_text::thread::hiding_shown_text(db, d, d.layers.iter().map(|l| &**l)).is_empty()
+        };
+        let crate::Imported { warnings, document, .. } = *read;
+        Some((warnings, hides.then(|| Arc::new(document))))
     });
     EPS_CHECKS.with_borrow_mut(|c| {
         if c.len() >= MAX_EPS_CHECKS {
             c.remove(0);
         }
-        c.push((key, warnings.clone()));
+        c.push((key, read.clone()));
     });
-    warnings
+    read
+}
+
+/// The key of the placed document of an included EPS file whose bytes have the hash `hash`.
+fn included_key(hash: &str) -> String {
+    key_for(hash, 1, false, PageBox::Crop)
 }
 
 impl<'a> Reader<'a> {
     /// Do the bytes `eps` of an included EPS file read ([`readable_eps`])? When they do, what reading
-    /// them warns of is a warning of this file's too.
+    /// them warns of is a warning of this file's too, and type that hides text is kept for whoever takes
+    /// the document in, which can have more fonts and knows what shows ([`Document::included_text`]).
     fn read_included(&mut self, eps: &[u8]) -> Result<bool, String> {
         let read = readable_eps(eps);
         cancel::check().map_err(|e| e.to_string())?;
-        let Some(warnings) = read else { return Ok(false) };
+        let Some((warnings, hides)) = read else { return Ok(false) };
         for w in warnings {
             self.warn(&format!("{IN_PLACED_EPS}{w}"));
+        }
+        if let Some(file) = hides {
+            self.doc.included_text.insert(included_key(&hash_bytes(eps)), file);
         }
         Ok(true)
     }
@@ -1819,7 +1836,7 @@ impl<'a> Reader<'a> {
             return None;
         }
         let hash = hash_bytes(&eps);
-        let key = key_for(&hash, 1, false, PageBox::Crop);
+        let key = included_key(&hash);
         let mut link = LinkInfo::new(path);
         link.relative = folder.and_then(|f| relative_path(&f, link.name()));
         (link.page, link.size, link.hash) = (Some(1), u64::try_from(eps.len()).ok(), Some(hash));
@@ -2304,16 +2321,16 @@ mod tests {
         let eps = b"%!PS\n%%BoundingBox: 0 0 60 60\n%%EndComments\n1 0 0 setrgbcolor 0 0 60 60 rectfill nosuchoperator\n%%EOF\n";
         {
             let _outer = ReadingEps::enter().unwrap();
-            let warnings = readable_eps(eps).unwrap();
+            let (warnings, _) = readable_eps(eps).unwrap();
             assert!(!warnings.is_empty(), "a partly read file still passes, with warnings");
             let reads = crate::included_eps_reads();
-            assert_eq!(readable_eps(eps).unwrap(), warnings);
+            assert_eq!(readable_eps(eps).unwrap().0, warnings);
             assert_eq!(crate::included_eps_reads(), reads, "the repeated check did not parse again");
             let limits: Vec<_> = std::iter::from_fn(ReadingEps::enter).collect();
             assert!(!limits.is_empty());
-            assert!(readable_eps(eps).unwrap().is_empty(), "past the depth limit, warnings are not read");
+            assert!(readable_eps(eps).unwrap().0.is_empty(), "past the depth limit, warnings are not read");
             drop(limits);
-            assert_eq!(readable_eps(eps).unwrap(), warnings, "the deeper check did not replace the cached warnings");
+            assert_eq!(readable_eps(eps).unwrap().0, warnings, "the deeper check did not replace the cached warnings");
             let broken = b"%!PS\n%%BoundingBox: 0 0 60 60\n%%EndComments\n0 0 60 60 nosuchoperator\n%%EOF\n";
             assert!(readable_eps(broken).is_none());
             let reads = crate::included_eps_reads();

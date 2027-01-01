@@ -5,7 +5,7 @@
 //! with [`distribute`].
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 
 use craft_geom::{Affine, Vec2};
@@ -296,14 +296,34 @@ pub fn hiding_shown_text<'a>(db: &FontDb, d: &Document, nodes: impl IntoIterator
     ids
 }
 
-/// The warning that `count` text objects hide text that their file shows ([`hiding_shown_text`]),
-/// without their ids; `None` for none.
-pub fn hidden_text_note(count: usize) -> Option<String> {
-    match count {
-        0 => None,
-        1 => Some("1 text object no longer fits its frame: text that the file shows at the end of the frame is hidden".into()),
-        n => Some(format!("{n} text objects no longer fit their frames: text that the file shows at the end of each frame is hidden")),
+/// How many text objects hide text in the EPS files that `d` includes
+/// ([`vectorcraft_doc::Document::included_text`]) and `nodes`, art of `d`, show. A file placed more
+/// than once counts once.
+pub fn hiding_included_text<'a>(db: &FontDb, d: &Document, nodes: impl IntoIterator<Item = &'a Node>) -> usize {
+    fn placed<'n>(n: &'n Node, keys: &mut BTreeSet<&'n str>) {
+        if !n.visible {
+            return;
+        }
+        if let NodeKind::PlacedDocument(p) = &n.kind {
+            keys.insert(&p.key);
+        }
+        n.children().into_iter().flatten().for_each(|c| placed(c, keys));
     }
+    fn count(db: &FontDb, d: &Document, nodes: &[&Node]) -> usize {
+        let mut keys = BTreeSet::new();
+        nodes.iter().for_each(|n| placed(n, &mut keys));
+        let mut hiding = 0;
+        for file in keys.into_iter().filter_map(|key| d.included_text.get(key)) {
+            let _composites = db.lend_document_composite_fonts(&file.composite_fonts);
+            let layers: Vec<&Node> = file.layers.iter().map(|l| &**l).collect();
+            hiding += hiding_shown_text(db, file, layers.iter().copied()).len() + count(db, file, &layers);
+        }
+        hiding
+    }
+    if d.included_text.is_empty() {
+        return 0;
+    }
+    count(db, d, &nodes.into_iter().collect::<Vec<_>>())
 }
 
 /// How many bytes of `probe`'s runs fit in it (whole lines; a following break space or paragraph
